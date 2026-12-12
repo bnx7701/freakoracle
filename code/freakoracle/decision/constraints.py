@@ -167,7 +167,7 @@ def _secondary_check(request, reports, delivery_ids):
             continue
         if reported is None or reported > as_of:
             continue
-        if settles is not None and settles > as_of:
+        if settles is None or settles > as_of:
             continue
 
         valid.append((reported, row, numerator, denominator))
