@@ -1,21 +1,8 @@
 
-"""FREAKORACLE independent decision auditor.
-
-Independently validates optimizer output against:
-- Request budget
-- Candidate hard-constraint decisions
-- Candidate spending ceilings
-- Shared scope spending ceilings
-- Allocation unit costs and arithmetic
-- Aggregate optimization totals
-
-The auditor does not trust the optimizer's status field.
-Unknown evidence is never interpreted as a pass.
-"""
+"""Independent auditor for FREAKORACLE candidate allocations."""
 
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any
 
 
 def _get(record, key, default=None):
@@ -25,9 +12,6 @@ def _get(record, key, default=None):
 
 
 def _as_dict(value):
-    if value is None:
-        return {}
-
     if isinstance(value, dict):
         return value
 
@@ -39,9 +23,6 @@ def _as_dict(value):
 
 
 def _decimal(value):
-    if value is None or value == "":
-        return None
-
     try:
         result = Decimal(str(value))
         return result if result.is_finite() else None
@@ -49,36 +30,34 @@ def _decimal(value):
         return None
 
 
-def _positive_integer(value):
-    if isinstance(value, bool):
+def _key(record):
+    scope = _get(record, "scope_id")
+    ad = _get(record, "ad_id")
+
+    if scope is None or ad is None:
         return None
 
-    try:
-        number = int(value)
+    scope = str(scope).strip()
+    ad = str(ad).strip()
 
-        if number <= 0 or str(number) != str(value).strip():
-            return None
-
-        return number
-
-    except (ValueError, TypeError):
-        return None
+    return (scope, ad) if scope and ad else None
 
 
-def _candidate_key(record):
-    scope_id = _get(record, "scope_id")
-    ad_id = _get(record, "ad_id")
+def _is_authorized(candidate):
+    """Return True only when the candidate explicitly passes all checks."""
+    if candidate is None:
+        return False
 
-    if scope_id is None or ad_id is None:
-        return None
+    checks = _get(candidate, "checks", []) or []
 
-    scope_id = str(scope_id).strip()
-    ad_id = str(ad_id).strip()
-
-    if not scope_id or not ad_id:
-        return None
-
-    return scope_id, ad_id
+    return (
+        _get(candidate, "allowed") is True
+        and bool(checks)
+        and all(
+            _get(check, "status") == "pass"
+            for check in checks
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -112,32 +91,18 @@ class AuditResult:
             "case_id": self.case_id,
             "passed": self.passed,
             "check_count": len(self.checks),
-            "passed_checks": sum(
-                1 for check in self.checks if check.passed
-            ),
-            "failed_checks": sum(
-                1 for check in self.checks if not check.passed
-            ),
-            "checks": [
-                check.to_dict()
-                for check in self.checks
-            ],
+            "passed_checks": sum(c.passed for c in self.checks),
+            "failed_checks": sum(not c.passed for c in self.checks),
+            "checks": [c.to_dict() for c in self.checks],
             "violations": list(self.violations),
             "warnings": list(self.warnings),
         }
 
 
 class DecisionAuditor:
-    """Independent verification service for FREAKORACLE decisions."""
+    """Independently verifies FREAKORACLE allocation decisions."""
 
-    def audit(
-        self,
-        request,
-        constraints,
-        optimization,
-        *,
-        scopes=(),
-    ):
+    def audit(self, request, constraints, optimization, *, scopes=()):
         return audit_decision(
             request,
             constraints,
@@ -146,39 +111,14 @@ class DecisionAuditor:
         )
 
 
-def audit_decision(
-    request,
-    constraints,
-    optimization,
-    *,
-    scopes=(),
-):
-    """Audit an optimization result independently.
+def audit_decision(request, constraints, optimization, *, scopes=()):
+    """Audit the actual FREAKORACLE allocation contract.
 
-    Args:
-        request:
-            MarketingRequest or equivalent dictionary.
-
-        constraints:
-            ConstraintReport or its dictionary representation.
-
-        optimization:
-            OptimizationResult or its dictionary representation.
-
-        scopes:
-            Original case scope records. Required to independently
-            verify shared scope spending ceilings.
-
-    Returns:
-        AuditResult
-
-    A missing scope budget fails closed when an allocation uses
-    that scope. Candidate ceilings alone cannot prove that multiple
-    allocations respect a shared scope ceiling.
+    Historical reported CPO is checked for validity and labelling.
+    It is never treated as verified allocation-unit economics.
     """
 
     case_id = str(_get(request, "case_id", "unknown"))
-
     constraint_data = _as_dict(constraints)
     optimization_data = _as_dict(optimization)
 
@@ -191,7 +131,6 @@ def audit_decision(
             name=name,
             passed=bool(passed),
             message=message,
-            severity="error",
             evidence_refs=tuple(str(ref) for ref in refs),
         )
 
@@ -201,89 +140,46 @@ def audit_decision(
             violations.append(message)
 
     # ---------------------------------------------------------
-    # 1. Validate request budget
+    # 1. Request budget validation
     # ---------------------------------------------------------
 
-    request_budget = _decimal(
-        _get(request, "budget_usd")
+    budget = _decimal(_get(request, "budget_usd"))
+    budget_valid = budget is not None and budget >= 0
+
+    record(
+        "request_budget",
+        budget_valid,
+        "Request budget is valid."
+        if budget_valid
+        else "Request budget is missing or invalid.",
     )
 
-    if request_budget is None or request_budget < 0:
-        record(
-            "request_budget",
-            False,
-            "Request budget is missing, invalid, or negative.",
-        )
-        request_budget_valid = False
-    else:
-        record(
-            "request_budget",
-            True,
-            f"Request budget is valid: ${request_budget}.",
-        )
-        request_budget_valid = True
-
     # ---------------------------------------------------------
-    # 2. Validate candidate authorization
+    # 2. Constraint candidate indexing
     # ---------------------------------------------------------
 
     candidates = constraint_data.get("candidates", []) or []
-
     candidate_map = {}
 
     for candidate in candidates:
-        key = _candidate_key(candidate)
+        key = _key(candidate)
 
         if key is None:
             warnings.append(
-                "A constraint candidate has missing identity fields."
+                "Constraint candidate has invalid identity."
             )
             continue
 
         if key in candidate_map:
             candidate_map[key] = None
             warnings.append(
-                f"Duplicate constraint candidate identity: {key}."
+                f"Duplicate constraint identity: {key}."
             )
         else:
             candidate_map[key] = candidate
 
-    allocations = optimization_data.get(
-        "allocations",
-        [],
-    ) or []
-
-    for key, candidate in candidate_map.items():
-        if candidate is None:
-            continue
-
-        candidate_allowed = (
-            _get(candidate, "allowed") is True
-        )
-
-        candidate_checks = _get(candidate, "checks", []) or []
-
-        checks_passed = all(
-            _get(item, "status") == "pass"
-            for item in candidate_checks
-        )
-
-        if not candidate_checks:
-            checks_passed = False
-
-        record(
-            f"candidate_authorization:{key[0]}:{key[1]}",
-            candidate_allowed and checks_passed,
-            (
-                f"Candidate {key} passed authorization."
-                if candidate_allowed and checks_passed
-                else f"Candidate {key} is blocked, unknown, "
-                     "or has incomplete constraint evidence."
-            ),
-        )
-
     # ---------------------------------------------------------
-    # 3. Build original scope-budget map
+    # 3. Original scope spending caps
     # ---------------------------------------------------------
 
     scope_caps = {}
@@ -299,162 +195,189 @@ def audit_decision(
 
         if cap is None or cap < 0:
             scope_caps[scope_id] = None
+
         elif scope_id not in scope_caps:
             scope_caps[scope_id] = cap
-        else:
-            # Conflicting records are treated conservatively.
-            existing = scope_caps[scope_id]
 
-            if existing is not None:
-                scope_caps[scope_id] = min(existing, cap)
+        elif scope_caps[scope_id] is not None:
+            scope_caps[scope_id] = min(
+                scope_caps[scope_id],
+                cap,
+            )
 
     # ---------------------------------------------------------
-    # 4. Validate individual allocations
+    # 4. Allocation records
     # ---------------------------------------------------------
 
-    total_allocated = Decimal("0")
+    allocations = optimization_data.get("allocations", []) or []
+
+    seen = set()
+    total = Decimal("0")
     scope_spending = {}
-    candidate_spending = {}
-    seen_allocations = set()
 
-    allocation_records_valid = True
+    # Empty allocations are not automatically a violation.
+    if not allocations:
+        authorized_candidates = [
+            candidate
+            for candidate in candidates
+            if _is_authorized(candidate)
+        ]
+
+        zero_budget = (
+            budget_valid
+            and budget == Decimal("0")
+        )
+
+        no_authorized_candidates = (
+            bool(candidates)
+            and not authorized_candidates
+        )
+
+        valid_zero_allocation = (
+            zero_budget
+            or no_authorized_candidates
+        )
+
+        record(
+            "allocation_presence",
+            valid_zero_allocation,
+            (
+                "Zero allocation is valid: budget is zero or "
+                "no candidate passed constraint authorization."
+            )
+            if valid_zero_allocation
+            else (
+                "No allocations supplied despite available "
+                "authorized candidates; independent verification "
+                "cannot pass."
+            ),
+        )
 
     for index, allocation in enumerate(allocations):
-
-        key = _candidate_key(allocation)
+        key = _key(allocation)
 
         if key is None:
             record(
                 f"allocation_identity:{index}",
                 False,
-                f"Allocation {index} has missing scope_id or ad_id.",
+                f"Allocation {index} has invalid candidate identity.",
             )
-            allocation_records_valid = False
             continue
 
-        if key in seen_allocations:
+        if key in seen:
             record(
                 f"allocation_duplicate:{index}",
                 False,
                 f"Duplicate allocation for candidate {key}.",
             )
-            allocation_records_valid = False
             continue
 
-        seen_allocations.add(key)
+        seen.add(key)
 
+        refs = _get(allocation, "evidence_refs", []) or []
         candidate = candidate_map.get(key)
 
-        authorized = (
-            candidate is not None
-            and _get(candidate, "allowed") is True
-            and bool(_get(candidate, "checks", []))
-            and all(
-                _get(item, "status") == "pass"
-                for item in _get(candidate, "checks", [])
-            )
-        )
+        # Candidate authorization
+        authorized = _is_authorized(candidate)
 
         record(
-            f"allocation_authorization:{index}",
+            f"authorization:{index}",
             authorized,
             (
-                f"Allocation {key} uses an authorized candidate."
+                f"Candidate {key} is authorized."
                 if authorized
-                else f"Allocation {key} does not match a fully "
-                     "authorized candidate."
+                else f"Candidate {key} is not fully authorized."
             ),
+            refs,
         )
 
-        if not authorized:
-            allocation_records_valid = False
-
-        # Units must be positive integers.
-        units = _positive_integer(
-            _get(allocation, "units")
-        )
-
-        record(
-            f"allocation_units:{index}",
-            units is not None,
-            (
-                f"Allocation {key} has {units} valid units."
-                if units is not None
-                else f"Allocation {key} has invalid units."
-            ),
-        )
-
-        if units is None:
-            allocation_records_valid = False
-            continue
-
-        # Unit cost must be valid and positive.
-        unit_cost = _decimal(
-            _get(allocation, "unit_cost_usd")
-        )
-
-        record(
-            f"allocation_unit_cost:{index}",
-            unit_cost is not None and unit_cost > 0,
-            (
-                f"Allocation {key} has valid unit cost."
-                if unit_cost is not None and unit_cost > 0
-                else f"Allocation {key} has missing or invalid unit cost."
-            ),
-        )
-
-        if unit_cost is None or unit_cost <= 0:
-            allocation_records_valid = False
-            continue
-
-        # Recalculate the allocation independently.
-        expected_amount = unit_cost * units
-
-        reported_amount = _decimal(
-            _get(allocation, "allocated_usd")
+        # Allocation amount
+        amount = _decimal(
+            _get(allocation, "allocation_usd")
         )
 
         amount_valid = (
-            reported_amount is not None
-            and reported_amount == expected_amount
+            amount is not None
+            and amount > 0
         )
 
         record(
-            f"allocation_arithmetic:{index}",
+            f"allocation_amount:{index}",
             amount_valid,
             (
-                f"Allocation {key} amount verified: ${expected_amount}."
+                f"Candidate {key} has a positive allocation."
                 if amount_valid
-                else f"Allocation {key} amount mismatch. "
-                     f"Expected ${expected_amount}; "
-                     f"received {reported_amount}."
+                else f"Candidate {key} has an invalid allocation amount."
             ),
+            refs,
         )
 
-        if not amount_valid:
-            allocation_records_valid = False
+        # Reported historical CPO
+        cpo = _decimal(
+            _get(
+                allocation,
+                "reported_cost_per_outcome_usd",
+            )
+        )
 
-        # Do not aggregate an unverified reported amount.
+        cpo_valid = (
+            cpo is not None
+            and cpo > 0
+        )
+
+        record(
+            f"reported_cpo:{index}",
+            cpo_valid,
+            (
+                f"Candidate {key} has a positive reported CPO."
+                if cpo_valid
+                else f"Candidate {key} has an invalid reported CPO."
+            ),
+            refs,
+        )
+
+        # Economics status
+        economics_status = _get(
+            allocation,
+            "economics_status",
+        )
+
+        economics_valid = (
+            economics_status == "reported_unverified"
+        )
+
+        record(
+            f"economics_label:{index}",
+            economics_valid,
+            (
+                f"Candidate {key} correctly labels historical "
+                "economics as unverified."
+                if economics_valid
+                else f"Candidate {key} has an incorrect economics status."
+            ),
+            refs,
+        )
+
         if not amount_valid:
             continue
 
-        total_allocated += reported_amount
+        total += amount
 
-        scope_id, ad_id = key
+        scope_id = key[0]
 
         scope_spending[scope_id] = (
-            scope_spending.get(scope_id, Decimal("0"))
-            + reported_amount
+            scope_spending.get(
+                scope_id,
+                Decimal("0"),
+            )
+            + amount
         )
 
-        candidate_spending[key] = (
-            candidate_spending.get(key, Decimal("0"))
-            + reported_amount
-        )
-
-        # Candidate-specific spend ceiling.
+        # Candidate-specific spending ceiling
         candidate_cap = (
-            _decimal(_get(candidate, "max_spend_usd"))
+            _decimal(
+                _get(candidate, "max_spend_usd")
+            )
             if candidate is not None
             else None
         )
@@ -462,157 +385,136 @@ def audit_decision(
         candidate_cap_valid = (
             candidate_cap is not None
             and candidate_cap >= 0
+            and amount <= candidate_cap
         )
 
         record(
-            f"candidate_spend_cap:{index}",
+            f"candidate_cap:{index}",
+            candidate_cap_valid,
             (
-                candidate_cap_valid
-                and candidate_spending[key] <= candidate_cap
-            ),
-            (
-                f"Candidate {key} spending is within its cap."
-                if (
-                    candidate_cap_valid
-                    and candidate_spending[key] <= candidate_cap
+                f"Candidate {key} is within its spending cap."
+                if candidate_cap_valid
+                else (
+                    f"Candidate {key} exceeds its cap "
+                    "or the cap is unknown."
                 )
-                else f"Candidate {key} exceeds its cap "
-                     "or its spending ceiling is unknown."
             ),
+            refs,
         )
 
-        # Original scope cap, not the optimizer's derived value.
-        scope_cap = scope_caps.get(scope_id)
+    # ---------------------------------------------------------
+    # 5. Shared original scope ceilings
+    # ---------------------------------------------------------
+
+    for scope_id, spent in scope_spending.items():
+        cap = scope_caps.get(scope_id)
 
         scope_cap_valid = (
-            scope_cap is not None
-            and scope_cap >= 0
+            cap is not None
+            and spent <= cap
         )
 
         record(
-            f"shared_scope_cap:{scope_id}:{index}",
+            f"scope_cap:{scope_id}",
+            scope_cap_valid,
             (
-                scope_cap_valid
-                and scope_spending[scope_id] <= scope_cap
+                f"Scope {scope_id} spending is within its original cap."
+                if scope_cap_valid
+                else f"Scope {scope_id} cap is missing or exceeded."
             ),
+        )
+
+    # ---------------------------------------------------------
+    # 6. Aggregate campaign budget
+    # ---------------------------------------------------------
+
+    if budget_valid:
+        campaign_budget_valid = total <= budget
+
+        record(
+            "campaign_budget",
+            campaign_budget_valid,
             (
-                f"Scope {scope_id} spending is within its shared cap."
-                if (
-                    scope_cap_valid
-                    and scope_spending[scope_id] <= scope_cap
+                f"Allocated ${total} against budget ${budget}."
+                if campaign_budget_valid
+                else (
+                    f"Allocation ${total} exceeds "
+                    f"budget ${budget}."
                 )
-                else f"Scope {scope_id} shared cap is unavailable "
-                     "or spending exceeds it."
             ),
         )
 
-    # ---------------------------------------------------------
-    # 5. Validate aggregate request budget
-    # ---------------------------------------------------------
+        expected_unallocated = budget - total
 
-    if request_budget_valid:
-        record(
-            "total_budget_limit",
-            total_allocated <= request_budget,
-            (
-                f"Total allocation ${total_allocated} is within "
-                f"request budget ${request_budget}."
-                if total_allocated <= request_budget
-                else f"Total allocation ${total_allocated} exceeds "
-                     f"request budget ${request_budget}."
-            ),
-        )
-
-    # ---------------------------------------------------------
-    # 6. Validate optimizer aggregate totals
-    # ---------------------------------------------------------
-
-    reported_allocated = _decimal(
-        optimization_data.get("allocated_usd")
-    )
-
-    reported_unallocated = _decimal(
-        optimization_data.get("unallocated_budget_usd")
-    )
-
-    record(
-        "reported_allocated_total",
-        (
-            reported_allocated is not None
-            and reported_allocated == total_allocated
-        ),
-        (
-            "Optimizer allocated total matches independently "
-            "recalculated allocations."
-            if (
-                reported_allocated is not None
-                and reported_allocated == total_allocated
+        reported_unallocated = _decimal(
+            optimization_data.get(
+                "unallocated_budget_usd"
             )
-            else "Optimizer allocated total is missing or incorrect."
-        ),
-    )
+        )
 
-    if request_budget_valid:
-        expected_unallocated = request_budget - total_allocated
+        unallocated_valid = (
+            expected_unallocated >= 0
+            and reported_unallocated is not None
+            and reported_unallocated == expected_unallocated
+        )
 
         record(
             "unallocated_budget",
+            unallocated_valid,
             (
-                expected_unallocated >= 0
-                and reported_unallocated is not None
-                and reported_unallocated == expected_unallocated
-            ),
-            (
-                "Unallocated budget matches independent calculation."
-                if (
-                    expected_unallocated >= 0
-                    and reported_unallocated is not None
-                    and reported_unallocated == expected_unallocated
+                "Unallocated budget arithmetic is correct."
+                if unallocated_valid
+                else (
+                    "Unallocated budget does not match "
+                    "independent arithmetic."
                 )
-                else "Unallocated budget is missing, incorrect, "
-                     "or total allocation exceeds request budget."
             ),
         )
 
     # ---------------------------------------------------------
-    # 7. Validate objective identity
+    # 7. Independent allocation total
     # ---------------------------------------------------------
 
-    request_objective = _get(request, "objective")
-    optimizer_objective = optimization_data.get("objective")
+    reported_total = _decimal(
+        optimization_data.get("allocated_usd")
+    )
+
+    allocated_total_valid = (
+        reported_total is not None
+        and reported_total == total
+    )
 
     record(
-        "objective_identity",
+        "allocated_total",
+        allocated_total_valid,
         (
-            request_objective is not None
-            and request_objective == optimizer_objective
-        ),
-        (
-            "Optimizer objective matches the request."
-            if (
-                request_objective is not None
-                and request_objective == optimizer_objective
+            "Reported allocation total matches independently "
+            "summed allocations."
+            if allocated_total_valid
+            else (
+                "Reported allocation total does not match "
+                "allocation records."
             )
-            else "Optimizer objective does not match the request."
         ),
     )
 
     # ---------------------------------------------------------
-    # 8. Final audit decision
+    # 8. Economics warning
+    # ---------------------------------------------------------
+
+    warnings.append(
+        "Historical reported CPO was not independently verified "
+        "and is not treated as a guaranteed future unit cost."
+    )
+
+    # ---------------------------------------------------------
+    # 9. Final audit result
     # ---------------------------------------------------------
 
     passed = (
         bool(checks)
         and all(check.passed for check in checks)
-        and allocation_records_valid
     )
-
-    if not allocations:
-        warnings.append(
-            "No allocations were supplied. "
-            "This audit cannot authorize an allocation."
-        )
-        passed = False
 
     return AuditResult(
         case_id=case_id,

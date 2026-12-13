@@ -1,0 +1,38 @@
+{
+  "total_cases": 500,
+  "completed_cases": 500,
+  "error_cases": 0,
+  "audit_passed_cases": 418,
+  "audit_failed_cases": 0,
+  "audit_not_run_cases": 82,
+  "audit_error_cases": 0,
+  "audit_attempted_cases": 418,
+  "audit_pass_rate_percent": 100.0,
+  "audit_status_distribution": {
+    "not_run": 82,
+    "passed": 418
+  },
+  "decision_status_distribution": {
+    "insufficient_information": 72,
+    "feasible": 376,
+    "blocked_or_unverified": 52
+  },
+  "allocation_status_distribution": {
+    "unavailable": 124,
+    "partially_allocated": 98,
+    "allocated": 278
+  },
+  "objective_distribution": {
+    "net_value": 52,
+    "cost_per_outcome": 418,
+    "max_confirmed_outcomes": 30
+  },
+  "allocation_unavailable_by_objective": {
+    "net_value": 52,
+    "cost_per_outcome": 42,
+    "max_confirmed_outcomes": 30
+  },
+  "total_allocated_usd": "47828.00",
+  "total_unallocated_usd": "11088.00",
+  "errors": []
+}

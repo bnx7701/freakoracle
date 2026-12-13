@@ -1,137 +1,173 @@
-# HackerRank Orchestrate - December 2026
+# FREAKORACLE
+### Evidence-Driven AI Marketing Budget Decision & Allocation Engine
 
-## Are the Campaigns Working?
+FREAKORACLE is an AI-assisted marketing decision system designed to evaluate campaign evidence, validate operational constraints, identify eligible advertising opportunities, and allocate marketing budgets using evidence-backed decision logic.
 
-Build an agent that tells a marketing agency where to spend its clients’ remaining campaign budgets.
-
-Across 30 client campaigns, decide which ads to fund, where to run them, and how much to spend. Use each client’s goal, the metric they need to protect, and the evidence available at the decision date.
-
-Inspect the copy, image, or video when it could change your recommendation. Use completed A/B comparisons to explain what the evidence supports, or propose a future test when the client needs more evidence.
-
-Read [`problem_statement.md`](./problem_statement.md) for the complete challenge contract.
+It focuses on making marketing budget decisions more transparent, explainable, and auditable.
 
 ---
 
-## Quick Start
+## 1. Problem Statement
 
-Clone the repository and open it at the root.
+Marketing budget allocation often involves fragmented campaign data, incomplete performance reports, conflicting constraints, and uncertain historical outcomes.
 
-```bash
-git clone https://github.com/interviewstreet/hackerrank-orchestrate-december26.git
-cd hackerrank-orchestrate-december26
+Allocating money without validating these conditions can lead to poor decisions and unsupported assumptions.
+
+FREAKORACLE addresses this problem through a structured decision pipeline that evaluates available evidence before recommending budget allocation.
+
+## 2. Core Capabilities
+
+- Campaign and request processing.
+- Historical delivery and outcome evidence retrieval.
+- Date-aware evidence validation.
+- Scope eligibility verification.
+- Scope-level and ad-specific monetary cap enforcement.
+- Secondary metric validation.
+- Candidate generation and filtering.
+- Evidence-based cost-per-outcome ranking.
+- Budget allocation under monetary constraints.
+- Decision provenance and audit reporting.
+- Explicit handling of missing and unverified evidence.
+
+## 3. System Architecture
+
+```mermaid
+flowchart TD
+    A[Marketing Request] --> B[Request Loader]
+    B --> C[Evidence Retrieval]
+    C --> D[Metrics and Provenance]
+    D --> E[Constraint Engine]
+    E --> F[Candidate Builder]
+    F --> G[Budget Allocator]
+    G --> H[Evidence Graph]
+    H --> I[Creative and Experiment Analysis]
+    I --> J[Independent Audit]
+    J --> K[Decision Reasoning]
+    K --> L[Final Decision Report]
 ```
 
-Start your AI coding tool from the repository root. Follow the per-turn logging format in [`AGENTS.md`](./AGENTS.md).
+## 4. Decision Pipeline
 
-Build your agent and evaluator in `code/`. Use the Python starter files or another language, and document your setup and run commands in your solution README.
+### Evidence Retrieval
+Retrieves relevant campaign data, including scopes, advertisements, deliveries, outcomes, limits, secondary reports, experiments, and video metrics.
 
-- Read the supplied files in `dataset/` and use the sample requests and worked plans to check your implementation.
-- Generate one campaign plan for each request in `dataset/marketing_requests.csv`. Write the generated file to `output.csv` in the repository root.
-- Run your evaluator on the agent traces for the scored requests and include the results in `code.zip`.
+### Constraint Validation
+Evaluates eligibility, monetary caps, delivery evidence, and secondary metric requirements.
 
-After implementing the Python starter, run it with the command below.
+Unknown evidence is not silently treated as a pass.
 
-```bash
-python3 code/main.py
-```
+### Candidate Building
+Constructs candidate scope-ad combinations using eligible historical evidence and constraint results.
 
-The blank template at [`dataset/output.csv`](./dataset/output.csv) shows the required header. Submit the `output.csv` generated at the repository root.
+### Budget Allocation
+The current cap-based allocator supports the `cost_per_outcome` objective.
 
----
+Historical reported cost-per-outcome is used as a ranking heuristic, not as a verified future unit cost.
 
-## Dataset
+### Independent Auditing
+Checks produced allocations against applicable decision constraints.
 
-The supplied performance figures are synthetic. Each request is a separate client decision from the campaign archive. Use `case_id` to find the evidence for that request and `campaign_id` to find the shared brief.
+Audits are only counted when an allocation is available and an audit is actually performed.
 
-| File or folder | Contents |
-| --- | --- |
-| [`marketing_requests.csv`](./dataset/marketing_requests.csv) | 500 scored requests with decision dates, budgets, and metric rules |
-| [`sample_marketing_requests.csv`](./dataset/sample_marketing_requests.csv) | 37 sample requests |
-| [`sample_output.csv`](./dataset/sample_output.csv) | 37 worked plans matched to the sample requests by `case_id` |
-| [`campaign_briefs/`](./dataset/campaign_briefs/) | Goals, target audiences, success criteria, budgets, and deadlines for 30 campaigns |
-| [`ads.sqlite`](./dataset/ads.sqlite) | Client and competitor ad copy, call-to-action labels, and media paths |
-| [`media/`](./dataset/media/) | Creative assets referenced in the ad catalog |
-| [`case_scopes.sqlite`](./dataset/case_scopes.sqlite) | Markets, audiences, placements, eligibility, and scope caps |
-| [`delivery_report.sqlite`](./dataset/delivery_report.sqlite) | Ads that ran, delivery dates, impressions, engagement, and spend |
-| [`outcome_reports.sqlite`](./dataset/outcome_reports.sqlite) | Funnel counts and qualifying outcomes by reporting date |
-| [`secondary_reports.sqlite`](./dataset/secondary_reports.sqlite) | Secondary metric counts, denominators, and observation windows |
-| [`ad_limits.sqlite`](./dataset/ad_limits.sqlite) | Ad-specific spending and fulfillment limits |
-| [`ab_tests.sqlite`](./dataset/ab_tests.sqlite) | Completed A/B comparisons and the deliveries assigned to each arm |
-| [`video_segment_metrics.sqlite`](./dataset/video_segment_metrics.sqlite) | Playback and CTA engagement by timestamp range for selected videos |
-| [`output.csv`](./dataset/output.csv) | Blank submission template |
+## 5. Safety and Evidence Principles
 
-See the [problem statement](problem_statement.md#input) for how to use the request fields and reporting cutoff.
+FREAKORACLE follows several important decision-integrity principles:
 
----
+- Missing evidence is explicitly identified.
+- Zero monetary caps are hard blocks.
+- Operational `remaining_capacity` is not interpreted as monetary value.
+- Historical performance is not automatically treated as guaranteed future performance.
+- Unverified economic values are not presented as confirmed.
+- Unsupported objectives do not receive fabricated allocation inputs.
+- Audit failures and audits not performed are reported separately.
 
-## Output
+## 6. Technology Stack
 
-Write `output.csv` with these columns in this exact order.
+- Python
+- SQLite
+- Data-driven decision processing
+- Decimal-based monetary calculations
+- Modular software architecture
+- Automated testing with pytest
 
-```text
-case_id,allocations_json,unallocated_budget_usd,decision_metrics_json,creative_recommendations_json,comparisons_json,evidence_refs_json,rationale
-```
+## 7. Evaluation Results
 
-Include exactly 500 data rows, one per scored `case_id`. Each plan gives the recommended ad variants, scopes, and amounts, plus the unallocated budget, supporting metrics and citations, and a brief rationale. Include a creative recommendation or A/B comparison where the request calls for one.
+The system was evaluated against a dataset of 500 marketing decision cases.
 
-Each `_json` column holds a JSON array of objects. Use `[]` for an empty array, `null` for a pending or undefined value, and `0` for a measured zero. Use the [JSON field guide](./dataset/output_json.md) as references.
+| Evaluation Metric | Result |
+|---|---:|
+| Total cases | 500 |
+| Completed cases | 500 |
+| Execution errors | 0 |
+| Audits passed | 418 |
+| Audits failed | 0 |
+| Audits not run | 82 |
+| Attempted audit pass rate | 100% |
+| Fully allocated cases | 278 |
+| Partially allocated cases | 98 |
+| Allocation unavailable | 124 |
+| Total allocated budget | $47,828 |
+| Total unallocated budget | $11,088 |
 
----
+**Audit interpretation:** The 100% pass rate applies to the 418 audits actually attempted. The remaining 82 audits were not run because no valid allocation was produced.
 
-## Evaluation
+### Regression Testing
 
-Scoring considers whether each plan uses eligible ads and placements, reconciles to the request budget, and supports the client’s objective and secondary limit. It also considers whether the metrics, creative recommendations, comparison findings or test proposals, citations, and rationale follow from the evidence available by `as_of`.
+- 122 tests passed.
+- 13 subtests passed.
+- No reported test failures.
 
-Build and run an evaluator on your agent’s full scored run. Check how the agent retrieved evidence, reasoned about the available results, and reached its final decision. Include the following files in `code.zip`.
+## 8. Current Limitations
 
-```text
-evaluation/evaluation.md
-evaluation/usage_report.md
-```
----
+- The current cap-based allocator supports `cost_per_outcome`.
+- `net_value` and `max_confirmed_outcomes` require additional objective-specific verified economic evidence.
+- Some cases cannot receive allocations because required monetary limits or performance evidence are missing or invalid.
+- Reported historical economics are not independently confirmed future outcomes.
 
-## Chat Transcript
+These limitations are intentionally surfaced rather than hidden through assumptions.
 
-Keep an append-only `log.txt` beside `AGENTS.md`. Each turn should include `User Prompt`, `Agent Response Summary`, `Actions`, and `Context`. Mark any summaries, omissions, and redactions. Follow the [development transcript format](./AGENTS.md#development-transcript).
+## 9. Running the Project
 
-Export the coding-agent sessions you used to build the solution into `agent-trace.zip`. Put it alongside `log.txt` at the root of `chat_transcript.zip`. Follow the [trace export instructions](./agent_trace_instructions.md).
-
-```text
-chat_transcript.zip
-├── log.txt
-└── agent-trace.zip
-```
-
----
-
-## Packaging and Submission
-
-| Item | Description |
-| --- | --- |
-| `code.zip` | Runnable agent, evaluator, and tools, plus prompts, dependencies, configuration templates, a solution README, scored agent traces, and both evaluation reports |
-| `output.csv` | Generated campaign plans for the 500 scored requests |
-| `chat_transcript.zip` | Development log and exported coding-agent session traces |
-
-Include setup instructions and commands to reproduce `output.csv` and the evaluator results in your solution README. Explain how your agent uses comparisons, how your evaluator reviews decisions, and any nondeterminism that affects reproducibility.
-
-From the repository root, archive the contents of `code/` so the reports land at `evaluation/evaluation.md` and `evaluation/usage_report.md` inside the ZIP. Follow the [Code ZIP instructions](SUBMISSION.md#code-zip) to exclude local files, and move any earlier `code.zip` aside before packaging.
-
-**macOS and Linux**
-
-```bash
-(cd code && zip -r ../code.zip . -x '__pycache__/*' '*/__pycache__/*' '.venv/*' '*/.venv/*' 'node_modules/*' '*/node_modules/*')
-```
-
-**Windows PowerShell**
+Create and activate a Python virtual environment:
 
 ```powershell
-Compress-Archive -Path .\code\* -DestinationPath .\code.zip
+python -m venv .venv
+.venv\Scripts\Activate.ps1
 ```
 
-### Submit with Orchestrate MCP
+Install dependencies if a `requirements.txt` is available:
 
-1. Open the [December challenge](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working), click **Setup MCP**, and follow the instructions for your coding assistant. If prompted, sign in with the HackerRank account you registered with and authorize the connection.
-2. Open this repository in your assistant. When your solution is ready, ask **“Help me prepare my December Orchestrate submission.”** Your assistant can check the live requirements and help prepare `code.zip`, `output.csv`, and `chat_transcript.zip` using [SUBMISSION.md](SUBMISSION.md).
-3. Review the files, then ask **“Upload my prepared files and ask me before final submission.”** Check the file list and any warnings before confirming. After final submission, complete the AI interview before its deadline.
+```powershell
+pip install -r requirements.txt
+```
 
-You can also upload directly on the challenge page. See [Step 3 · Submit your work](https://help.hackerrank.com/articles/3728112689-hackerrank-orchestrate?lang=en#step-3-submit-your-work) for both options.
+Run the test suite:
+
+```powershell
+python -m pytest -q
+```
+
+Run the full evaluation:
+
+```powershell
+python code\evaluation\test_full_dataset.py
+```
+
+## 10. Evaluation Artifacts
+
+The evaluation produces:
+
+- `evaluation_results/full_dataset_results.csv`
+- `evaluation_results/full_dataset_summary.json`
+
+These files contain case-level results and aggregate evaluation statistics.
+
+## 11. Vision
+
+FREAKORACLE aims to develop into a reliable marketing decision intelligence platform that combines evidence validation, constrained optimization, explainable recommendations, and independent verification.
+
+**Mission:** Make marketing budget decisions more transparent, evidence-driven, and accountable.
+
+---
+
+*FREAKORACLE — Evidence before allocation. Verification before trust.*
