@@ -1,3 +1,4 @@
+
 # Python caches
 __pycache__/
 *.py[cod]
@@ -19,3 +20,14 @@ env/
 # OS files
 Thumbs.db
 .DS_Store
+
+diagnose_candidates.py
+inspect_case38.py
+inspect_schema.py
+output.csv
+schema_output.txt
+
+evaluation_results/audit_failures.csv
+evaluation_results/candidate_diagnostic.csv
+evaluation_results/sample_case_results.csv
+evaluation_results/sample_case_summary.json
